@@ -80,3 +80,9 @@ ggplot(offense_data, aes(x = o_rtg, y = win_pct)) +
 ============================================================================================
 Multiple linear regression
 =============================================================================================
+# Keep rows that have all three variables
+reg_data <- teams %>%
+  filter(!is.na(win_pct), !is.na(o_rtg), !is.na(d_rtg))
+
+model <- lm(win_pct ~ o_rtg + d_rtg, data = reg_data)
+summary(model)
