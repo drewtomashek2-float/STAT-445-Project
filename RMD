@@ -78,7 +78,7 @@ ggplot(offense_data, aes(x = o_rtg, y = win_pct)) +
        y = "Winning percentage") +
   theme_minimal()
 ============================================================================================
-Multiple linear regression
+Multiple linear regression (Baseline)
 =============================================================================================
 # Keep rows that have all three variables
 reg_data <- teams %>%
@@ -86,3 +86,73 @@ reg_data <- teams %>%
 
 model <- lm(win_pct ~ o_rtg + d_rtg, data = reg_data)
 summary(model)
+===============================================================================================
+Model Check
+===============================================================================================
+library(leaps)  
+
+best_subset <- function(data, response, predictors,
+                        criterion = c("bic", "adjr2", "cp", "aic"),
+                        nvmax = length(predictors)) {
+  
+  criterion <- match.arg(criterion)
+  
+  dat <- data[, c(response, predictors)]
+  dat <- dat[complete.cases(dat), ]
+  n   <- nrow(dat)
+  
+  
+  if (!all(sapply(dat[, predictors, drop = FALSE], is.numeric)))
+    stop("All predictors must be numeric.")
+  X <- model.matrix(reformulate(predictors), dat)
+  if (qr(X)$rank < ncol(X))
+    stop("Predictors are perfectly collinear (e.g., n_rtg = o_rtg - d_rtg). Remove one.")
+  
+  # Exhaustive Search
+  fml <- reformulate(predictors, response)
+  fit <- regsubsets(fml, data = dat, nvmax = nvmax, method = "exhaustive")
+  s   <- summary(fit)
+  
+
+  k <- rowSums(s$which) - 1                       
+  comparison <- data.frame(
+    n_pred = k,
+    r2     = s$rsq,
+    adj_r2 = s$adjr2,
+    cp     = s$cp,
+    bic    = s$bic,
+    aic    = n * log(s$rss / n) + 2 * (k + 1),
+    vars   = apply(s$which[, -1, drop = FALSE], 1,
+                   function(r) paste(names(r)[r], collapse = " + "))
+  )
+  
+  # CHoose best model
+  best_idx <- switch(criterion,
+                     bic   = which.min(comparison$bic),
+                     aic   = which.min(comparison$aic),
+                     cp    = which.min(comparison$cp),
+                     adjr2 = which.max(comparison$adj_r2))
+  
+  best_vars    <- names(which(s$which[best_idx, -1]))
+  best_formula <- reformulate(best_vars, response)
+  best_model   <- lm(best_formula, data = dat)
+  
+  list(n_obs = n, criterion = criterion, comparison = comparison,
+       best_size = k[best_idx], best_vars = best_vars,
+       best_formula = best_formula, best_model = best_model,
+       regsubsets_fit = fit)
+}
+========================================================================================
+candidates <- c("o_rtg", "d_rtg", "pace", "ts_percent", "tov_percent",
+                "orb_percent", "ft_fga", "f_tr", "age")
+
+res <- best_subset(teams, response = "win_pct", predictors = candidates,
+                   criterion = "bic")
+
+res$n_obs                                 
+knitr::kable(res$comparison, digits = 3,
+             caption = "Best model of each size (exhaustive search)")
+res$best_vars                             
+res$best_formula
+summary(res$best_model)
+===========================================================================================
