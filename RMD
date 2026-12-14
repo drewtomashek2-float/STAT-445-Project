@@ -156,3 +156,11 @@ res$best_vars
 res$best_formula
 summary(res$best_model)
 ===========================================================================================
+top_era <- teams %>%
+  filter(!is.na(srs_z)) %>%
+  arrange(desc(srs_z)) %>%
+  head(10) %>%
+  select(season, team, w, l, win_pct, srs, srs_z)
+
+kable(top_era, digits = 3, caption = "Top 10 teams by within-season standardized SRS")
+===========================================================================================
