@@ -164,3 +164,128 @@ top_era <- teams %>%
 
 kable(top_era, digits = 3, caption = "Top 10 teams by within-season standardized SRS")
 ===========================================================================================
+
+# Select predictors using training seasons only
+holdout_years <- seq(1949, max(teams$season), by = 5)
+res_train <- best_subset(teams %>% filter(!(season %in% holdout_years)),
+                         response = "win_pct", predictors = candidates,
+                         criterion = res$criterion)
+res_train$best_formula
+
+# Compare the slide models on the same training and holdout rows
+validation_formulas <- list(
+  "Offensive + defensive rating" = formula(model),
+  "Ratings + age" = win_pct ~ o_rtg + d_rtg + age,
+  "Ratings + age + true shooting" = win_pct ~ o_rtg + d_rtg + age + ts_percent
+)
+validation_vars <- unique(c(unlist(lapply(validation_formulas, all.vars)),
+                            res_train$best_vars))
+validation_data <- reg_data[complete.cases(reg_data[validation_vars]), ]
+training_data <- validation_data %>% filter(!(season %in% holdout_years))
+holdout_data <- validation_data %>% filter(season %in% holdout_years)
+
+rmse <- function(errors) sqrt(mean(errors^2))
+
+validation_fits <- lapply(validation_formulas, lm, data = training_data)
+validation_table <- data.frame(
+  Predictors = names(validation_fits),
+  RMSE = vapply(validation_fits, function(fit) {
+    rmse(100 * (holdout_data$win_pct - predict(fit, newdata = holdout_data)))
+  }, numeric(1)),
+  row.names = NULL
+)
+
+kable(validation_table, digits = 3,
+      caption = "Holdout RMSE in win-percentage points")
+nrow(holdout_data)
+length(unique(holdout_data$season))
+===========================================================================================
+
+selected_model <- lm(res_train$best_formula, data = training_data)
+holdout_data <- holdout_data %>%
+  mutate(predicted_win_pct = predict(selected_model, newdata = holdout_data),
+         residual_pp = 100 * (win_pct - predicted_win_pct))
+
+ggplot(holdout_data, aes(x = predicted_win_pct, y = residual_pp)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_point(alpha = 0.65, color = "steelblue") +
+  scale_x_continuous(labels = scales::percent_format()) +
+  labs(title = "Residuals in the held-out seasons",
+       x = "Predicted win percentage", y = "Residual (percentage points)") +
+  theme_minimal()
+
+# Examine the highest-predicted tenth of the holdout
+top_holdout <- holdout_data %>%
+  arrange(desc(predicted_win_pct)) %>%
+  head(ceiling(nrow(holdout_data) / 10))
+
+top_holdout_summary <- top_holdout %>%
+  summarize(Team_seasons = n(),
+            RMSE = rmse(residual_pp),
+            Mean_residual = mean(residual_pp))
+
+kable(top_holdout_summary, digits = 2,
+      caption = "Holdout errors among the highest-predicted teams (percentage points)")
+===========================================================================================
+
+# Refit the selected formula on all eligible team-seasons
+ranking_vars <- all.vars(res_train$best_formula)
+ranking_data <- teams[complete.cases(teams[ranking_vars]), ]
+final_model <- lm(res_train$best_formula, data = ranking_data)
+
+ranked_teams <- ranking_data %>%
+  mutate(estimated_win_pct = predict(final_model, newdata = ranking_data)) %>%
+  arrange(desc(estimated_win_pct)) %>%
+  mutate(Model_rank = row_number())
+
+top_fitted <- ranked_teams %>%
+  head(3) %>%
+  transmute(season, team,
+            Observed = scales::percent(win_pct, accuracy = 0.1),
+            Estimated = scales::percent(estimated_win_pct, accuracy = 0.1))
+
+kable(top_fitted, caption = "Top three teams by estimated win percentage")
+
+# Leave the first-place team's season out of the fit and score all eligible teams
+top_season <- ranked_teams$season[1]
+refit_model <- lm(res_train$best_formula,
+                  data = ranking_data %>% filter(season != top_season))
+
+refit_leader <- ranking_data %>%
+  mutate(estimated_win_pct = predict(refit_model, newdata = ranking_data)) %>%
+  arrange(desc(estimated_win_pct)) %>%
+  head(1) %>%
+  transmute(season, team,
+            Estimated = scales::percent(estimated_win_pct, accuracy = 0.1))
+
+kable(refit_leader,
+      caption = paste("Model leader after leaving", top_season, "out of the fit"))
+
+observed_leader <- top_win %>%
+  head(1) %>%
+  select(season, team, win_pct) %>%
+  left_join(ranked_teams %>% select(season, team, Model_rank),
+            by = c("season", "team")) %>%
+  mutate(win_pct = scales::percent(win_pct, accuracy = 0.1))
+
+kable(observed_leader, caption = "Observed win-percentage leader and its model rank")
+===========================================================================================
+
+coverage_table <- data.frame(
+  Sample = c("Cleaned NBA and BAA dataset", "Regression ranking"),
+  Team_seasons = c(nrow(teams), nrow(ranked_teams)),
+  First_season = c(min(teams$season), min(ranked_teams$season)),
+  Last_season = c(max(teams$season), max(ranked_teams$season))
+)
+
+kable(coverage_table, caption = "Historical coverage of the regression")
+
+early_holdout <- holdout_data %>% filter(season >= 1950, season < 1960)
+era_error <- data.frame(
+  Sample = c("1950s holdout", "Full holdout"),
+  Team_seasons = c(nrow(early_holdout), nrow(holdout_data)),
+  RMSE = c(rmse(early_holdout$residual_pp), rmse(holdout_data$residual_pp))
+)
+
+kable(era_error, digits = 2, caption = "Holdout RMSE in win-percentage points")
+===========================================================================================
